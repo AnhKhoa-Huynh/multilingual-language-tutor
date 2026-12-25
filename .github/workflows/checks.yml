@@ -28,3 +28,18 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: docker build -t language-practice:test .
+      - name: Check container startup
+        run: |
+          docker run -d --name practice -p 127.0.0.1:8010:8010 language-practice:test
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8010/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs practice
+          exit 1

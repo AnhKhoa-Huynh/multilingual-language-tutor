@@ -1,0 +1,33 @@
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:8010:8010"
+    environment:
+      TUTOR_DATABASE_URL: postgresql+psycopg://tutor:local-development-only@db:5432/practice
+      TUTOR_OLLAMA_URL: http://host.docker.internal:11434
+      TUTOR_MODEL: qwen3:8b
+      TUTOR_WHISPER_MODEL: small
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - speech-models:/app/.models/whisper
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: practice
+      POSTGRES_USER: tutor
+      POSTGRES_PASSWORD: local-development-only
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tutor -d practice"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  database:
+  speech-models:

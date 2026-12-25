@@ -32,13 +32,23 @@ export async function record(
       `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/speech/${session}`,
     );
     await new Promise<void>((resolve, reject) => {
-      socket!.onopen = () => resolve();
-      socket!.onerror = () =>
+      const timer = setTimeout(() => {
+        reject(new Error("Speech recognition did not connect. Try again."));
+      }, 10000);
+      socket!.onopen = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      socket!.onerror = () => {
+        clearTimeout(timer);
         reject(new Error("Cannot connect to speech recognition"));
-      socket!.onclose = () =>
+      };
+      socket!.onclose = () => {
+        clearTimeout(timer);
         reject(
           new Error("Speech recognition is busy or the session has expired"),
         );
+      };
     });
     node = new AudioWorkletNode(context, "pcm-recorder");
     const source = context.createMediaStreamSource(stream);
@@ -95,7 +105,12 @@ export async function record(
         done = true;
         finished = true;
         clean();
-        socket?.close();
+        if (socket) {
+          socket.onmessage = null;
+          socket.onclose = null;
+          socket.onerror = null;
+          socket.close();
+        }
         onStatus("");
       },
     };

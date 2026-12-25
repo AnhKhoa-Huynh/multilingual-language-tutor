@@ -44,6 +44,8 @@ npm run build
 
 Tests cover request validation, authentication, origin restrictions, idempotent turns, audio messages, review conflicts, retention and concurrent request limits. Test doubles are confined to tests; the application uses real models.
 
+See [deployment notes](docs/deployment.md) for the container setup and server requirements.
+
 ## Deployment status
 
 Local setup is implemented and under end-to-end verification. Public hosting is not deployed yet. Running these models on a server requires suitable compute; free static hosting cannot provide the inference backend. Do not expose the local, unauthenticated configuration to the internet.

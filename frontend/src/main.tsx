@@ -103,6 +103,9 @@ function App() {
   const [speaking, setSpeaking] = useState("");
   const [rate, setRate] = useState(0.9);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const pendingTurn = useRef<
+    { session: string; text: string; id: string } | undefined
+  >(undefined);
   const capture = useRef<Capture | undefined>(undefined);
   const utterance = useRef<SpeechSynthesisUtterance | undefined>(undefined);
   const speechGeneration = useRef(0);
@@ -206,14 +209,33 @@ function App() {
     setBusy(true);
     setError("");
     setPartial("");
+    if (
+      pendingTurn.current?.session !== session.id ||
+      pendingTurn.current?.text !== text
+    ) {
+      pendingTurn.current = {
+        session: session.id,
+        text,
+        id: crypto.randomUUID(),
+      };
+    }
     try {
       const result = await api<Turn>(`/sessions/${session.id}/turns`, "POST", {
         text,
-        request_id: crypto.randomUUID(),
+        request_id: pendingTurn.current.id,
       });
       setSession((s) =>
-        s ? { ...s, turns: [...(s.turns || []), result] } : s,
+        s?.id === session.id
+          ? {
+              ...s,
+              turns: [
+                ...(s.turns || []).filter((t) => t.id !== result.id),
+                result,
+              ],
+            }
+          : s,
       );
+      pendingTurn.current = undefined;
       setDraft("");
       setSessions(await api("/sessions"));
       if (autoSpeak && selectedVoice) play(result.answer.reply, result.id);
@@ -311,12 +333,14 @@ function App() {
         <nav aria-label="Main">
           <button
             className={view === "practice" ? "selected" : ""}
+            disabled={busy || !!audioStatus}
             onClick={() => setView("practice")}
           >
             Conversation
           </button>
           <button
             className={view === "vocabulary" ? "selected" : ""}
+            disabled={busy || !!audioStatus}
             onClick={() => setView("vocabulary")}
           >
             Vocabulary <span>{due.length} due</span>
