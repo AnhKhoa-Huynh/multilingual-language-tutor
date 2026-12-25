@@ -1,0 +1,106 @@
+[
+  {
+    "language": "fr",
+    "input": "Bonjour, je voudrais un café et une sandwich, s’il vous plaît.",
+    "answer": {
+      "reply": "Bonjour ! Je vais vous apporter un café et un sandwich. C’est pour quand ?",
+      "translation": "Hello! I will bring you a coffee and a sandwich. When is that for?",
+      "corrections": [],
+      "vocabulary": [
+        {
+          "term": "café",
+          "meaning": "coffee",
+          "example": "Je veux un café, s’il vous plaît."
+        },
+        {
+          "term": "sandwich",
+          "meaning": "sandwich",
+          "example": "J’aime le sandwich au jambon."
+        },
+        {
+          "term": "apporter",
+          "meaning": "to bring",
+          "example": "Il va apporter le café."
+        },
+        {
+          "term": "s’il vous plaît",
+          "meaning": "please",
+          "example": "Pouvez-vous m’aider, s’il vous plaît?"
+        }
+      ]
+    },
+    "metrics": {
+      "model_ms": 7905,
+      "input_tokens": 738,
+      "output_tokens": 326,
+      "rejected_corrections": 2,
+      "attempts": 1
+    }
+  },
+  {
+    "language": "es",
+    "input": "Me gusta cocinar los fines de semana. ¿Y tú?",
+    "answer": {
+      "reply": "Me encanta cocinar los fines de semana. ¿Y tú?",
+      "translation": "I love cooking on weekends. What about you?",
+      "corrections": [],
+      "vocabulary": [
+        {
+          "term": "encantar",
+          "meaning": "to love",
+          "example": "Me encanta el chocolate."
+        },
+        {
+          "term": "fines de semana",
+          "meaning": "weekends",
+          "example": "Los fines de semana son muy divertidos."
+        },
+        {
+          "term": "cocinar",
+          "meaning": "to cook",
+          "example": "Me gusta cocinar platos sencillos."
+        }
+      ]
+    },
+    "metrics": {
+      "model_ms": 6188,
+      "input_tokens": 733,
+      "output_tokens": 225,
+      "rejected_corrections": 1,
+      "attempts": 1
+    }
+  },
+  {
+    "language": "vi",
+    "input": "Tôi muốn luyện nói về công việc của mình.",
+    "answer": {
+      "reply": "Tốt! Bạn làm nghề gì vậy? Tôi muốn biết thêm về công việc của bạn.",
+      "translation": "Good! What do you do for a living? I want to know more about your job.",
+      "corrections": [],
+      "vocabulary": [
+        {
+          "term": "luyện nói",
+          "meaning": "to practice speaking",
+          "example": "Tôi muốn luyện nói về công việc của mình."
+        },
+        {
+          "term": "công việc",
+          "meaning": "job",
+          "example": "Bạn làm nghề gì? Tôi muốn biết thêm về công việc của bạn."
+        },
+        {
+          "term": "nghề",
+          "meaning": "profession",
+          "example": "Bạn làm nghề gì? Tôi muốn biết thêm về công việc của bạn."
+        }
+      ]
+    },
+    "metrics": {
+      "model_ms": 4399,
+      "input_tokens": 730,
+      "output_tokens": 182,
+      "rejected_corrections": 0,
+      "attempts": 1
+    }
+  }
+]
