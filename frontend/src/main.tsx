@@ -3,13 +3,6 @@ import { createRoot } from "react-dom/client";
 import { record, sentences, voicesFor, type Capture } from "./audio";
 import "./style.css";
 
-type Config = {
-  language: string;
-  explanation_language: string;
-  level: string;
-  topic: string;
-  preference: string;
-};
 type Word = { term: string; meaning: string; example: string };
 type Card = Word & {
   id: string;
@@ -20,6 +13,8 @@ type Card = Word & {
 type Answer = {
   reply: string;
   translation: string;
+  language: string;
+  speech_rate: number;
   corrections: { original: string; corrected: string; explanation: string }[];
   vocabulary: Word[];
 };
@@ -29,15 +24,27 @@ type Turn = {
   answer: Answer;
   metrics: Record<string, number>;
 };
-type Session = { id: string; config: Config; turns?: Turn[]; updated: number };
+type Session = {
+  id: string;
+  config: { language: string; speech_rate?: number; topic: string };
+  turns?: Turn[];
+  updated: number;
+};
 type Status = {
   authenticated: boolean;
   requires_login: boolean;
   model_ready: boolean;
-  model: string;
+  inference_mode: string;
   languages: Record<string, string>;
-  retention_days: number;
 };
+type Stage =
+  | "idle"
+  | "connecting"
+  | "listening"
+  | "transcribing"
+  | "thinking"
+  | "speaking";
+
 async function api<T>(
   path: string,
   method = "GET",
@@ -53,67 +60,50 @@ async function api<T>(
     throw new Error(
       typeof data.detail === "string"
         ? data.detail
-        : "Please check the entered values",
+        : "The request could not be completed.",
     );
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }
-const openings: Record<string, string> = {
-  en: "Hello, I would like to practise a conversation.",
-  fr: "Bonjour, je voudrais pratiquer une conversation.",
-  vi: "Xin chào, tôi muốn luyện hội thoại.",
-  es: "Hola, me gustaría practicar una conversación.",
-  de: "Hallo, ich möchte ein Gespräch üben.",
-  it: "Ciao, vorrei fare conversazione.",
-  pt: "Olá, gostaria de praticar uma conversa.",
-  ja: "こんにちは。会話の練習をしたいです。",
-  ko: "안녕하세요. 대화 연습을 하고 싶어요.",
-  zh: "你好，我想练习对话。",
-};
-const initial: Config = {
-  language: "fr",
-  explanation_language: "en",
-  level: "B1",
-  topic: "Everyday conversation",
-  preference: "",
-};
+
 function App() {
   const [status, setStatus] = useState<Status>();
-  const [sessions, setSessions] = useState<Session[]>([]);
   const [session, setSession] = useState<Session>();
-  const [config, setConfig] = useState(initial);
-  const [view, setView] = useState<"practice" | "vocabulary" | "setup">(
-    "practice",
-  );
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [stage, setStage] = useState<Stage>("idle");
+  const [inCall, setInCall] = useState(false);
+  const [heard, setHeard] = useState("");
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [audioStatus, setAudioStatus] = useState("");
-  const [partial, setPartial] = useState("");
-  const [sttMs, setSttMs] = useState<number>();
   const [password, setPassword] = useState("");
+  const [panel, setPanel] = useState<"none" | "history" | "words">("none");
   const [cards, setCards] = useState<Card[]>([]);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
-  const [reviewOnly, setReviewOnly] = useState(true);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [voiceName, setVoiceName] = useState("");
-  const [autoSpeak, setAutoSpeak] = useState(true);
-  const [autoSend, setAutoSend] = useState(false);
-  const [speaking, setSpeaking] = useState("");
-  const [rate, setRate] = useState(0.9);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const pendingTurn = useRef<
-    { session: string; text: string; id: string } | undefined
-  >(undefined);
+  const [spoken, setSpoken] = useState("");
+  const [showTyping, setShowTyping] = useState(false);
+  const [showAllWords, setShowAllWords] = useState(false);
+  const active = useRef(false);
+  const epoch = useRef(0);
+  const current = useRef<Session | undefined>(undefined);
   const capture = useRef<Capture | undefined>(undefined);
-  const utterance = useRef<SpeechSynthesisUtterance | undefined>(undefined);
+  const pending = useRef<{ sid: string; text: string; id: string } | undefined>(
+    undefined,
+  );
+  const sending = useRef(false);
+  const speech = useRef<SpeechSynthesisUtterance | undefined>(undefined);
   const speechGeneration = useRef(0);
+  const resumeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const bottom = useRef<HTMLDivElement>(null);
-  const activeLanguage = session?.config.language || config.language;
-  const matchingVoices = voicesFor(voices, activeLanguage);
-  const selectedVoice =
-    matchingVoices.find((v) => v.name === voiceName) || matchingVoices[0];
+  const language = session?.config.language || "en";
+  const names = status?.languages || { en: "English" };
+
+  function updateSession(s: Session) {
+    current.current = s;
+    setSession(s);
+  }
   async function refresh() {
     const s = await api<Status>("/status");
     setStatus(s);
@@ -122,160 +112,236 @@ function App() {
       setCards(await api("/vocabulary"));
     }
   }
+  function stopAudio() {
+    speechGeneration.current++;
+    window.speechSynthesis?.cancel();
+    setSpoken("");
+  }
+  function endCall() {
+    active.current = false;
+    epoch.current++;
+    setInCall(false);
+    clearTimeout(resumeTimer.current);
+    capture.current?.cancel();
+    capture.current = undefined;
+    stopAudio();
+    setStage("idle");
+    setHeard("");
+  }
   useEffect(() => {
     void refresh().catch((e) => setError(e.message));
-    if ("speechSynthesis" in window) {
-      const update = () => setVoices(speechSynthesis.getVoices());
-      update();
-      speechSynthesis.addEventListener("voiceschanged", update);
-      return () => speechSynthesis.removeEventListener("voiceschanged", update);
-    }
+    return () => {
+      active.current = false;
+      epoch.current++;
+      clearTimeout(resumeTimer.current);
+      capture.current?.cancel();
+      window.speechSynthesis?.cancel();
+    };
   }, []);
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [session?.turns?.length, busy]);
-  function stopSpeaking() {
-    speechGeneration.current++;
-    window.speechSynthesis?.cancel();
-    setSpeaking("");
+  }, [session?.turns?.length, heard, stage]);
+  function resume(generation: number) {
+    if (active.current && generation === epoch.current) {
+      clearTimeout(resumeTimer.current);
+      resumeTimer.current = setTimeout(() => void listen(generation), 300);
+    }
   }
-  function play(text: string, id: string) {
-    stopSpeaking();
-    if (!selectedVoice) {
+
+  function speak(
+    answer: Answer,
+    id: string,
+    generation: number,
+    continueCall: boolean,
+  ) {
+    stopAudio();
+    const voice = voicesFor(
+      window.speechSynthesis?.getVoices() || [],
+      answer.language,
+    )[0];
+    if (!voice) {
+      endCall();
       setError(
-        "No voice is installed for this language. Add a system voice or choose another language.",
+        `Your device has no ${names[answer.language] || answer.language} voice installed. Install a system voice to hear replies; you can still read and type.`,
       );
       return;
     }
-    const generation = speechGeneration.current;
-    const parts = sentences(text);
+    if (!voice.localService)
+      setNotice(
+        "Your device uses an online voice for this language. Reply text may be sent to its speech provider.",
+      );
+    const sequence = speechGeneration.current;
+    const parts = sentences(answer.reply);
     let index = 0;
+    setStage("speaking");
     function next() {
-      if (generation !== speechGeneration.current || index >= parts.length) {
-        if (generation === speechGeneration.current) setSpeaking("");
+      if (sequence !== speechGeneration.current) return;
+      if (index >= parts.length) {
+        setSpoken("");
+        setStage("idle");
+        if (continueCall) resume(generation);
         return;
       }
-      setSpeaking(id + ":" + index);
-      const u = new SpeechSynthesisUtterance(parts[index]);
-      u.voice = selectedVoice!;
-      u.lang = selectedVoice!.lang;
-      u.rate = rate;
-      u.onend = () => {
+      const utterance = new SpeechSynthesisUtterance(parts[index]);
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+      utterance.rate = answer.speech_rate || 0.9;
+      utterance.onstart = () => setSpoken(id + ":" + index);
+      utterance.onend = () => {
         index++;
         next();
       };
-      u.onerror = (e) => {
-        if (generation !== speechGeneration.current) return;
-        setSpeaking("");
-        if (e.error !== "interrupted" && e.error !== "canceled")
-          setError("Audio playback failed. You can still read the reply.");
+      utterance.onerror = (event) => {
+        if (sequence !== speechGeneration.current) return;
+        endCall();
+        if (event.error !== "interrupted" && event.error !== "canceled")
+          setError(
+            "Playback stopped. Check your device audio and start the call again.",
+          );
       };
-      utterance.current = u;
-      speechSynthesis.speak(u);
+      speech.current = utterance;
+      window.speechSynthesis.speak(utterance);
     }
     next();
   }
-  async function choose(id: string) {
-    if (busy) return;
+  async function send(text: string, generation: number, continueCall: boolean) {
+    const s = current.current;
+    if (!s || sending.current || !text.trim()) return;
+    sending.current = true;
     capture.current?.cancel();
-    stopSpeaking();
+    capture.current = undefined;
+    stopAudio();
+    setStage("thinking");
+    setHeard(text);
     setError("");
-    setDraft("");
-    setPartial("");
-    setConfirmDelete(false);
+    if (pending.current?.sid !== s.id || pending.current.text !== text)
+      pending.current = { sid: s.id, text, id: crypto.randomUUID() };
     try {
-      setSession(await api("/sessions/" + id));
-      setView("practice");
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-  async function create() {
-    setError("");
-    try {
-      const s = await api<Session>("/sessions", "POST", config);
-      setSession({ ...s, turns: [] });
-      setSessions(await api("/sessions"));
-      setDraft("");
-      setView("practice");
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-  async function send(text = draft) {
-    if (!session || busy || !text.trim()) return;
-    capture.current?.cancel();
-    stopSpeaking();
-    setBusy(true);
-    setError("");
-    setPartial("");
-    if (
-      pendingTurn.current?.session !== session.id ||
-      pendingTurn.current?.text !== text
-    ) {
-      pendingTurn.current = {
-        session: session.id,
+      const turn = await api<Turn>(`/sessions/${s.id}/turns`, "POST", {
         text,
-        id: crypto.randomUUID(),
-      };
-    }
-    try {
-      const result = await api<Turn>(`/sessions/${session.id}/turns`, "POST", {
-        text,
-        request_id: pendingTurn.current.id,
+        request_id: pending.current.id,
       });
-      setSession((s) =>
-        s?.id === session.id
-          ? {
-              ...s,
-              turns: [
-                ...(s.turns || []).filter((t) => t.id !== result.id),
-                result,
-              ],
-            }
-          : s,
-      );
-      pendingTurn.current = undefined;
+      pending.current = undefined;
+      if (generation !== epoch.current) return;
+      const updated = await api<Session>("/sessions/" + s.id);
+      updateSession(updated);
       setDraft("");
+      setHeard("");
       setSessions(await api("/sessions"));
-      if (autoSpeak && selectedVoice) play(result.answer.reply, result.id);
+      if (continueCall && active.current)
+        speak(turn.answer, turn.id, generation, true);
+      else setStage("idle");
+    } catch (e) {
+      if (generation === epoch.current) {
+        endCall();
+        setDraft(text);
+        setShowTyping(true);
+        setError((e as Error).message);
+      }
+    } finally {
+      sending.current = false;
+    }
+  }
+  async function listen(generation: number) {
+    if (!active.current || generation !== epoch.current) return;
+    setStage("connecting");
+    setHeard("");
+    try {
+      const c = await record(
+        current.current!.id,
+        (text) => {
+          if (!active.current || generation !== epoch.current) return;
+          if (text.trim()) void send(text, generation, true);
+          else resume(generation);
+        },
+        (value) => {
+          if (!active.current || generation !== epoch.current) return;
+          if (value === "Listening") setStage("listening");
+          if (value === "Transcribing") setStage("transcribing");
+        },
+        (message) => {
+          if (generation === epoch.current) {
+            endCall();
+            setError(message);
+          }
+        },
+        (text) => {
+          if (generation === epoch.current) setHeard(text);
+        },
+      );
+      if (!active.current || generation !== epoch.current) c.cancel();
+      else capture.current = c;
+    } catch (e) {
+      if (generation === epoch.current) {
+        endCall();
+        setError((e as Error).message);
+      }
+    }
+  }
+  async function startCall() {
+    if (active.current || sending.current) return;
+    setError("");
+    setNotice("");
+    setPanel("none");
+    setStage("connecting");
+    const generation = ++epoch.current;
+    active.current = true;
+    setInCall(true);
+    try {
+      const s = await api<Status>("/status");
+      setStatus(s);
+      if (!s.model_ready)
+        throw new Error(
+          s.inference_mode === "worker"
+            ? "The model worker is offline. Open your Mac and start Language Practice."
+            : "The conversation model is not ready. Start Ollama and check the setup.",
+        );
+      if (!current.current) {
+        const created = await api<Session>("/sessions", "POST", {
+          language: "en",
+          topic: "Voice conversation",
+        });
+        if (generation !== epoch.current) return;
+        updateSession({ ...created, turns: [] });
+        setSessions(await api("/sessions"));
+      }
+      if (generation === epoch.current) await listen(generation);
+    } catch (e) {
+      if (generation === epoch.current) {
+        endCall();
+        setError((e as Error).message);
+      }
+    }
+  }
+  async function choose(id: string) {
+    if (inCall || sending.current) return;
+    endCall();
+    setError("");
+    try {
+      updateSession(await api("/sessions/" + id));
+      setPanel("none");
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(false);
     }
   }
-  async function startRecording() {
-    if (!session || busy) return;
-    stopSpeaking();
-    setError("");
-    setPartial("");
-    setAudioStatus("Opening microphone");
+  async function sendTyped() {
+    if (!draft.trim() || sending.current) return;
     try {
-      capture.current = await record(
-        session.id,
-        (text, ms) => {
-          setDraft(text);
-          setSttMs(ms);
-          setPartial("");
-          if (!text.trim())
-            setNotice(
-              "No speech was detected. Try speaking closer to the microphone.",
-            );
-          else if (autoSend) void send(text);
-        },
-        setAudioStatus,
-        setError,
-        setPartial,
-      );
+      if (!current.current) {
+        const s = await api<Session>("/sessions", "POST", {
+          language: "en",
+          topic: "Conversation",
+        });
+        updateSession({ ...s, turns: [] });
+      }
+      await send(draft, epoch.current, false);
     } catch (e) {
-      setAudioStatus("");
-      setError((e as Error).message || "Microphone access was not granted");
+      setError((e as Error).message);
     }
   }
-  async function saveWord(word: Word) {
+  async function save(word: Word, wordLanguage: string) {
     try {
-      await api("/vocabulary", "POST", { ...word, language: activeLanguage });
+      await api("/vocabulary", "POST", { ...word, language: wordLanguage });
       setCards(await api("/vocabulary"));
       setNotice(`Saved “${word.term}”`);
     } catch (e) {
@@ -294,91 +360,49 @@ function App() {
       setError((e as Error).message);
     }
   }
-  async function removeSession() {
-    if (!session) return;
-    try {
-      await api("/sessions/" + session.id, "DELETE");
-      setSession(undefined);
-      setSessions(await api("/sessions"));
-      setConfirmDelete(false);
-      setView("setup");
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
   function exportSession() {
     if (!session) return;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(
       new Blob([JSON.stringify(session, null, 2)], {
         type: "application/json",
       }),
     );
-    a.download = "language-practice-session.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    link.download = "language-practice.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
+  const labels: Record<Stage, string> = {
+    idle: "Ready when you are",
+    connecting: "Connecting…",
+    listening: "Listening",
+    transcribing: "Finishing your transcript…",
+    thinking: "Thinking…",
+    speaking: "Speaking",
+  };
   const due = cards.filter((c) => c.due <= Date.now() / 1000);
-  const shown = reviewOnly ? due : cards;
-  const languageOptions = Object.entries(
-    status?.languages || { en: "English", fr: "French", vi: "Vietnamese" },
-  );
   return (
     <div className="app">
-      <aside>
+      <header>
         <a className="brand" href="/">
           Language practice
         </a>
-        <p className="muted">Speak, read and review.</p>
         <nav aria-label="Main">
           <button
-            className={view === "practice" ? "selected" : ""}
-            disabled={busy || !!audioStatus}
-            onClick={() => setView("practice")}
+            disabled={inCall || stage === "thinking"}
+            onClick={() => setPanel(panel === "history" ? "none" : "history")}
           >
-            Conversation
+            History
           </button>
           <button
-            className={view === "vocabulary" ? "selected" : ""}
-            disabled={busy || !!audioStatus}
-            onClick={() => setView("vocabulary")}
+            disabled={inCall || stage === "thinking"}
+            onClick={() => setPanel(panel === "words" ? "none" : "words")}
           >
-            Vocabulary <span>{due.length} due</span>
+            Saved words{due.length > 0 ? ` (${due.length})` : ""}
           </button>
-          <button
-            className={view === "setup" ? "selected" : ""}
-            disabled={busy || !!audioStatus}
-            onClick={() => setView("setup")}
-          >
-            New session
-          </button>
-        </nav>
-        <h2 className="small-heading">Recent sessions</h2>
-        <div className="session-list">
-          {sessions.slice(0, 20).map((s) => (
-            <button
-              key={s.id}
-              disabled={busy || !!audioStatus}
-              className={s.id === session?.id ? "selected" : ""}
-              onClick={() => void choose(s.id)}
-            >
-              <strong>
-                {status?.languages[s.config.language]} · {s.config.level}
-              </strong>
-              <span>{s.config.topic}</span>
-            </button>
-          ))}
-          {!sessions.length && (
-            <p className="muted">Your sessions will appear here.</p>
-          )}
-        </div>
-        <div className="aside-foot">
-          {status?.model_ready
-            ? "Local model ready"
-            : "Local model not connected"}
-          <p className="muted">{status?.model || "Checking connection"}</p>
           {status?.requires_login && status.authenticated && (
             <button
+              disabled={inCall}
               onClick={() =>
                 void api("/logout", "POST").then(() => location.reload())
               }
@@ -386,24 +410,9 @@ function App() {
               Sign out
             </button>
           )}
-        </div>
-      </aside>
+        </nav>
+      </header>
       <main>
-        <header>
-          <span>
-            {view === "vocabulary"
-              ? "Vocabulary review"
-              : view === "setup"
-                ? "Session settings"
-                : "Conversation"}
-          </span>
-          <button
-            className="quiet"
-            onClick={() => void refresh().catch((e) => setError(e.message))}
-          >
-            Check connection
-          </button>
-        </header>
         {error && (
           <div className="message error" role="alert">
             {error}
@@ -421,9 +430,9 @@ function App() {
           </div>
         )}
         {status && !status.authenticated ? (
-          <section className="panel narrow">
+          <section className="signin">
             <h1>Sign in</h1>
-            <p>Enter the workspace password.</p>
+            <p>Enter your workspace password.</p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -438,8 +447,8 @@ function App() {
               <label>
                 Password
                 <input
-                  autoComplete="current-password"
                   type="password"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
@@ -449,439 +458,55 @@ function App() {
           </section>
         ) : (
           <>
-            {((!session && view === "practice") || view === "setup") && (
-              <section className="panel setup">
-                <h1>Start a conversation</h1>
-                <p className="muted">
-                  Choose a language, level and something you want to practise.
-                </p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void create();
-                  }}
-                >
-                  <div className="two">
-                    <label>
-                      Language
-                      <select
-                        value={config.language}
-                        onChange={(e) =>
-                          setConfig({ ...config, language: e.target.value })
-                        }
-                      >
-                        {languageOptions.map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Explain in
-                      <select
-                        value={config.explanation_language}
-                        onChange={(e) =>
-                          setConfig({
-                            ...config,
-                            explanation_language: e.target.value,
-                          })
-                        }
-                      >
-                        {languageOptions.map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <div className="two">
-                    <label>
-                      Level
-                      <select
-                        value={config.level}
-                        onChange={(e) =>
-                          setConfig({ ...config, level: e.target.value })
-                        }
-                      >
-                        {["A1", "A2", "B1", "B2", "C1", "C2"].map((x) => (
-                          <option key={x}>{x}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Topic
-                      <input
-                        maxLength={160}
-                        required
-                        value={config.topic}
-                        onChange={(e) =>
-                          setConfig({ ...config, topic: e.target.value })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label>
-                    Preference <span className="muted">optional</span>
-                    <input
-                      maxLength={300}
-                      placeholder="Keep explanations short and let me finish speaking."
-                      value={config.preference}
-                      onChange={(e) =>
-                        setConfig({ ...config, preference: e.target.value })
-                      }
-                    />
-                  </label>
-                  <button className="primary">Start session</button>
-                </form>
-                <p className="small muted">
-                  Sessions expire after {status?.retention_days || 30} days
-                  without activity. Vocabulary stays until you delete it. Audio
-                  is not saved.
-                </p>
-                {!status?.model_ready && (
-                  <div className="setup-help">
-                    <h2>Connect the local model</h2>
-                    <p>
-                      Start Ollama and download the model, then check the
-                      connection.
-                    </p>
-                    <code>ollama pull {status?.model || "qwen3:8b"}</code>
-                    <p>
-                      Speech recognition also needs the local Whisper model.
-                      Setup instructions are in the README.
-                    </p>
-                  </div>
-                )}
-              </section>
-            )}
-            {session && view === "practice" && (
-              <section className="practice">
-                <div className="conversation-heading">
-                  <div>
-                    <h1>
-                      {status?.languages[session.config.language]} ·{" "}
-                      {session.config.level}
-                    </h1>
-                    <p className="muted">{session.config.topic}</p>
-                  </div>
-                  <div className="actions">
-                    <button onClick={exportSession}>Export</button>
-                    <button
-                      disabled={busy || !!audioStatus}
-                      onClick={() => setConfirmDelete(true)}
-                    >
-                      Delete session
-                    </button>
-                  </div>
-                </div>
-                {confirmDelete && (
-                  <div className="message">
-                    Delete this conversation permanently? Saved vocabulary is
-                    kept.
-                    <button onClick={() => void removeSession()}>Delete</button>
-                    <button onClick={() => setConfirmDelete(false)}>
-                      Cancel
-                    </button>
-                  </div>
-                )}
-                <div className="voice-options">
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={autoSpeak}
-                      onChange={(e) => setAutoSpeak(e.target.checked)}
-                    />
-                    Read replies aloud
-                  </label>
-                  <label>
-                    Voice
-                    <select
-                      aria-label="Playback voice"
-                      value={selectedVoice?.name || ""}
-                      onChange={(e) => setVoiceName(e.target.value)}
-                    >
-                      <option value="" disabled>
-                        No matching voice
-                      </option>
-                      {matchingVoices.map((v) => (
-                        <option key={v.name} value={v.name}>
-                          {v.name}
-                          {v.localService ? " · on device" : " · online"}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Speed
-                    <select
-                      value={rate}
-                      onChange={(e) => setRate(Number(e.target.value))}
-                    >
-                      {[0.7, 0.9, 1, 1.2].map((n) => (
-                        <option key={n} value={n}>
-                          {n}×
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                {!selectedVoice && (
-                  <p className="small muted">
-                    No matching speech voice is installed. You can still type
-                    and read, or install a voice in your device’s language
-                    settings.
-                  </p>
-                )}
-                {selectedVoice && !selectedVoice.localService && (
-                  <p className="small muted">
-                    This voice may send reply text to your device’s speech
-                    provider. Choose an on-device voice for local playback.
-                  </p>
-                )}
-                <div className="conversation" aria-live="polite">
-                  {!session.turns?.length && (
-                    <div className="empty">
-                      <h2>Say something to begin.</h2>
-                      <p>
-                        You can speak or type. After recording, check the
-                        transcript before sending it.
-                      </p>
-                      <button
-                        onClick={() =>
-                          setDraft(openings[session.config.language])
-                        }
-                      >
-                        Use an opening message
-                      </button>
-                    </div>
-                  )}
-                  {session.turns?.map((t) => (
-                    <article className="turn" key={t.id}>
-                      <div className="learner">
-                        <span className="small-heading">You</span>
-                        <p>{t.text}</p>
-                      </div>
-                      <div className="tutor">
-                        <div className="reply-heading">
-                          <span className="small-heading">Tutor</span>
-                          <button
-                            onClick={() =>
-                              speaking.startsWith(t.id)
-                                ? stopSpeaking()
-                                : play(t.answer.reply, t.id)
-                            }
-                            disabled={!selectedVoice}
-                          >
-                            {speaking.startsWith(t.id)
-                              ? "Stop audio"
-                              : "Listen"}
-                          </button>
-                        </div>
-                        <p className="reply" lang={session.config.language}>
-                          {sentences(t.answer.reply).map((s, i) => (
-                            <span
-                              key={i}
-                              className={
-                                speaking === t.id + ":" + i ? "spoken" : ""
-                              }
-                            >
-                              {s}{" "}
-                            </span>
-                          ))}
-                        </p>
-                        {t.answer.translation && (
-                          <details>
-                            <summary>Translation</summary>
-                            <p>{t.answer.translation}</p>
-                          </details>
-                        )}
-                        {t.answer.corrections.length > 0 && (
-                          <div className="corrections">
-                            <h3>Corrections</h3>
-                            {t.answer.corrections.map((c, i) => (
-                              <div key={i}>
-                                <p>
-                                  <del>{c.original}</del>{" "}
-                                  <strong>{c.corrected}</strong>
-                                </p>
-                                <p className="muted">{c.explanation}</p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {t.answer.vocabulary.length > 0 && (
-                          <details>
-                            <summary>Useful words</summary>
-                            {t.answer.vocabulary.map((w, i) => (
-                              <div className="word" key={i}>
-                                <div>
-                                  <strong>{w.term}</strong>
-                                  <p>{w.meaning}</p>
-                                  <p className="muted">{w.example}</p>
-                                </div>
-                                <button
-                                  disabled={cards.some(
-                                    (c) =>
-                                      c.language === activeLanguage &&
-                                      c.term === w.term,
-                                  )}
-                                  onClick={() => void saveWord(w)}
-                                >
-                                  {cards.some(
-                                    (c) =>
-                                      c.language === activeLanguage &&
-                                      c.term === w.term,
-                                  )
-                                    ? "Saved"
-                                    : "Save"}
-                                </button>
-                              </div>
-                            ))}
-                          </details>
-                        )}
-                        <details className="metrics">
-                          <summary>Response details</summary>
-                          <p>
-                            Model response:{" "}
-                            {(t.metrics.model_ms / 1000).toFixed(1)} s ·{" "}
-                            {t.metrics.output_tokens} output tokens ·{" "}
-                            {t.metrics.rejected_corrections} unsupported
-                            correction quotes removed
-                          </p>
-                          <p>
-                            Corrections are model suggestions, not a proficiency
-                            or pronunciation score.
-                          </p>
-                        </details>
-                      </div>
-                    </article>
-                  ))}
-                  {busy && (
-                    <p className="working" role="status">
-                      Writing a reply…
-                    </p>
-                  )}
-                  <div ref={bottom} />
-                </div>
-                <form
-                  className="composer"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void send();
-                  }}
-                >
-                  <label htmlFor="draft">Your message</label>
-                  <textarea
-                    id="draft"
-                    rows={3}
-                    maxLength={2000}
-                    value={draft}
-                    disabled={busy}
-                    onChange={(e) => setDraft(e.target.value)}
-                    placeholder="Speak or write in the language you are practising."
-                  />
-                  {partial && <p className="partial">{partial}</p>}
-                  <div className="composer-actions">
-                    <div>
-                      <button
-                        type="button"
-                        disabled={
-                          busy ||
-                          !navigator.mediaDevices ||
-                          audioStatus === "Transcribing" ||
-                          audioStatus === "Opening microphone"
-                        }
-                        onClick={() =>
-                          audioStatus === "Listening"
-                            ? capture.current?.stop()
-                            : void startRecording()
-                        }
-                      >
-                        {audioStatus === "Listening"
-                          ? "Finish recording"
-                          : "Speak"}
-                      </button>
-                      {speaking && (
-                        <button type="button" onClick={stopSpeaking}>
-                          Stop audio
-                        </button>
-                      )}
-                      <span role="status">
-                        {audioStatus ||
-                          (sttMs
-                            ? `Transcribed in ${(sttMs / 1000).toFixed(1)} s`
-                            : "")}
-                      </span>
-                    </div>
-                    <button
-                      className="primary"
-                      disabled={
-                        busy ||
-                        !!audioStatus ||
-                        !draft.trim() ||
-                        !status?.model_ready
-                      }
-                    >
-                      Send
-                    </button>
-                  </div>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={autoSend}
-                      onChange={(e) => setAutoSend(e.target.checked)}
-                    />
-                    Send speech automatically after a pause
-                  </label>
-                  <p className="small muted">
-                    Only your last six turns and up to eight saved words are
-                    used as context. Speech stops after a pause or 45 seconds.
-                  </p>
-                </form>
-              </section>
-            )}
-            {view === "vocabulary" && (
+            {panel === "history" ? (
               <section className="panel">
-                <h1>Vocabulary</h1>
-                <p className="muted">
-                  Try remembering the meaning before revealing it.
-                </p>
+                <h1>Conversations</h1>
+                <button
+                  onClick={() => {
+                    endCall();
+                    current.current = undefined;
+                    setSession(undefined);
+                    setPanel("none");
+                    setDraft("");
+                  }}
+                >
+                  New conversation
+                </button>
+                {sessions.map((s) => (
+                  <button
+                    className="history-item"
+                    key={s.id}
+                    onClick={() => void choose(s.id)}
+                  >
+                    <span>{names[s.config.language] || s.config.language}</span>
+                    <span>{new Date(s.updated * 1000).toLocaleString()}</span>
+                  </button>
+                ))}
+                {!sessions.length && <p>No conversations yet.</p>}
+              </section>
+            ) : panel === "words" ? (
+              <section className="panel">
+                <h1>Saved words</h1>
                 <label className="check">
                   <input
                     type="checkbox"
-                    checked={reviewOnly}
-                    onChange={(e) => setReviewOnly(e.target.checked)}
+                    checked={showAllWords}
+                    onChange={(e) => setShowAllWords(e.target.checked)}
                   />
-                  Due for review only
+                  Show all words
                 </label>
-                {!shown.length && (
-                  <div className="empty">
-                    {cards.length
-                      ? "Nothing is due. Come back later or view all words."
-                      : "Save a word from a conversation to start reviewing."}
-                  </div>
-                )}
-                {shown.map((card) => (
-                  <article className="review-card" key={card.id}>
-                    <div className="reply-heading">
-                      <h2>{card.term}</h2>
-                      <span className="muted">
-                        {status?.languages[card.language]}
-                      </span>
-                    </div>
-                    {revealed[card.id] ? (
+                {(showAllWords ? cards : due).map((c) => (
+                  <article className="review-card" key={c.id}>
+                    <h2>{c.term}</h2>
+                    <small>{names[c.language]}</small>
+                    {revealed[c.id] ? (
                       <>
-                        <p>{card.meaning}</p>
-                        <p className="muted">{card.example}</p>
+                        <p>{c.meaning}</p>
+                        <p className="muted">{c.example}</p>
                         <div className="actions">
                           {["again", "hard", "good", "easy"].map((r) => (
-                            <button
-                              key={r}
-                              onClick={() => void review(card, r)}
-                            >
-                              {r[0].toUpperCase() + r.slice(1)}
+                            <button key={r} onClick={() => void review(c, r)}>
+                              {r}
                             </button>
                           ))}
                         </div>
@@ -889,31 +514,230 @@ function App() {
                     ) : (
                       <button
                         onClick={() =>
-                          setRevealed((x) => ({ ...x, [card.id]: true }))
+                          setRevealed((x) => ({ ...x, [c.id]: true }))
                         }
                       >
                         Show meaning
                       </button>
                     )}
-                    <div className="card-foot">
-                      <small>
-                        Next review:{" "}
-                        {new Date(card.due * 1000).toLocaleString()}
-                      </small>
-                      <button
-                        onClick={() =>
-                          void api("/vocabulary/" + card.id, "DELETE")
-                            .then(() => api<Card[]>("/vocabulary"))
-                            .then(setCards)
-                            .catch((e) => setError(e.message))
-                        }
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    <small>
+                      Next review: {new Date(c.due * 1000).toLocaleString()}
+                    </small>
                   </article>
                 ))}
+                {!(showAllWords ? cards : due).length && (
+                  <p className="muted">
+                    {cards.length
+                      ? "Nothing is due for review."
+                      : "Save words from a conversation to review them here."}
+                  </p>
+                )}
+                <button onClick={() => setPanel("none")}>
+                  Back to conversation
+                </button>
               </section>
+            ) : (
+              <>
+                {!session?.turns?.length && !inCall && (
+                  <section className="welcome">
+                    <h1>
+                      Talk in the language
+                      <br />
+                      you want to learn.
+                    </h1>
+                    <p>
+                      Start a call and tell me what you’d like to practise.
+                      <br />
+                      You can ask to switch language or speak more slowly.
+                    </p>
+                  </section>
+                )}
+                <section
+                  className="transcript"
+                  aria-label="Conversation transcript"
+                  aria-live="polite"
+                >
+                  {session?.turns?.map((t) => (
+                    <article className="turn" key={t.id}>
+                      <div className="learner">
+                        <span className="speaker">You</span>
+                        <p>{t.text}</p>
+                      </div>
+                      <div className="tutor">
+                        <div className="reply-heading">
+                          <span className="speaker">Tutor</span>
+                          <button
+                            disabled={inCall || stage === "thinking"}
+                            aria-label="Replay tutor reply"
+                            onClick={() =>
+                              spoken.startsWith(t.id)
+                                ? (stopAudio(), setStage("idle"))
+                                : speak(
+                                    {
+                                      ...t.answer,
+                                      language: t.answer.language || language,
+                                    },
+                                    t.id,
+                                    epoch.current,
+                                    false,
+                                  )
+                            }
+                          >
+                            {spoken.startsWith(t.id) ? "Stop" : "Listen"}
+                          </button>
+                        </div>
+                        <p
+                          className="reply"
+                          lang={t.answer.language || language}
+                        >
+                          {sentences(t.answer.reply).map((sentence, index) => (
+                            <span
+                              key={index}
+                              className={
+                                spoken === t.id + ":" + index ? "spoken" : ""
+                              }
+                            >
+                              {sentence}{" "}
+                            </span>
+                          ))}
+                        </p>
+                        <details>
+                          <summary>Translation and notes</summary>
+                          {t.answer.translation && (
+                            <p>{t.answer.translation}</p>
+                          )}
+                          {t.answer.corrections.map((c, i) => (
+                            <div className="correction" key={i}>
+                              <p>
+                                <del>{c.original}</del> →{" "}
+                                <strong>{c.corrected}</strong>
+                              </p>
+                              <p>{c.explanation}</p>
+                            </div>
+                          ))}
+                          {t.answer.vocabulary.map((w, i) => (
+                            <div className="word" key={i}>
+                              <div>
+                                <strong>{w.term}</strong>
+                                <p>{w.meaning}</p>
+                              </div>
+                              <button
+                                disabled={cards.some(
+                                  (c) =>
+                                    c.term === w.term &&
+                                    c.language ===
+                                      (t.answer.language || language),
+                                )}
+                                onClick={() =>
+                                  void save(w, t.answer.language || language)
+                                }
+                              >
+                                Save
+                              </button>
+                            </div>
+                          ))}
+                          <small>
+                            Feedback is generated and can be wrong. Response
+                            time: {(t.metrics.total_ms / 1000).toFixed(1)} s.
+                          </small>
+                        </details>
+                      </div>
+                    </article>
+                  ))}
+                  {heard && (
+                    <div className="learner live">
+                      <span className="speaker">You</span>
+                      <p>{heard}</p>
+                      <small>
+                        {stage === "listening"
+                          ? "Live transcript — may change"
+                          : ""}
+                      </small>
+                    </div>
+                  )}
+                  <div ref={bottom} />
+                </section>
+                <section className="call-controls" aria-label="Call controls">
+                  <div className="call-status">
+                    <span className={"dot " + (inCall ? "active" : "")} />
+                    <span role="status">{labels[stage]}</span>
+                    <span className="language">
+                      {names[language] || language}
+                    </span>
+                  </div>
+                  <div className="actions">
+                    {inCall ? (
+                      <>
+                        <button className="end-call" onClick={endCall}>
+                          End call
+                        </button>
+                        {stage === "listening" && (
+                          <button onClick={() => capture.current?.stop()}>
+                            Done speaking
+                          </button>
+                        )}
+                        {stage === "speaking" && (
+                          <button
+                            onClick={() => {
+                              stopAudio();
+                              resume(epoch.current);
+                            }}
+                          >
+                            Speak now
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <button
+                        className="primary"
+                        disabled={
+                          stage === "thinking" || !status?.authenticated
+                        }
+                        onClick={() => void startCall()}
+                      >
+                        Start a call
+                      </button>
+                    )}
+                    <button
+                      className="quiet"
+                      disabled={inCall}
+                      onClick={() => setShowTyping(!showTyping)}
+                    >
+                      {showTyping ? "Hide keyboard" : "Type instead"}
+                    </button>
+                  </div>
+                  {showTyping && !inCall && (
+                    <form
+                      className="typing"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void sendTyped();
+                      }}
+                    >
+                      <label htmlFor="message">Your message</label>
+                      <textarea
+                        id="message"
+                        rows={2}
+                        maxLength={2000}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        disabled={stage === "thinking"}
+                      />
+                      <button disabled={!draft.trim() || stage === "thinking"}>
+                        Send
+                      </button>
+                    </form>
+                  )}
+                  <p className="privacy">
+                    Audio is processed, then discarded.{" "}
+                    {session?.turns?.length ? (
+                      <button className="text-button" onClick={exportSession}>
+                        Export conversation
+                      </button>
+                    ) : null}
+                  </p>
+                </section>
+              </>
             )}
           </>
         )}

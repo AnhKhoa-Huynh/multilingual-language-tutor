@@ -38,7 +38,7 @@ class Transcriber:
             audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
             segments, info = self._model.transcribe(
                 audio,
-                language=language,
+                language=None if language == "auto" else language,
                 beam_size=3,
                 vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 500},

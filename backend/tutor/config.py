@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     database_url: str = Field("", repr=False)
     ollama_url: str = "http://127.0.0.1:11434"
     model: str = "qwen3:8b"
+    inference_mode: Literal["local", "worker"] = "local"
+    worker_token: str = Field("", repr=False)
+    worker_url: str = ""
     whisper_model: str = "small"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
@@ -34,11 +37,13 @@ class Settings(BaseSettings):
     owner_password: str = Field("", repr=False)
     public_origin: str = ""
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "testserver"]
-    turns_per_hour: int = Field(120, ge=1, le=1000)
+    turns_per_hour: int = Field(1000, ge=1, le=1000)
     retention_days: int = Field(30, ge=1, le=365)
 
     @model_validator(mode="after")
     def production(self):
+        if self.inference_mode == "worker" and len(self.worker_token) < 32:
+            raise ValueError("Worker mode needs a token of at least 32 characters")
         if self.environment == "production":
             origin = urlparse(self.public_origin)
             if origin.scheme != "https" or not origin.hostname or origin.path not in ("", "/"):

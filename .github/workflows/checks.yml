@@ -5,6 +5,20 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: tutor
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: practice_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tutor -d practice_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://tutor:ci-only-password@localhost:5432/practice_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

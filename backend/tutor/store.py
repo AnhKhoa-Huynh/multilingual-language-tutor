@@ -138,7 +138,15 @@ class Store:
         )
         with self.transaction() as con:
             con.execute(insert(turns).values(**row))
-            con.execute(update(sessions).where(sessions.c.id == sid).values(updated=time.time()))
+            config = json.loads(con.scalar(select(sessions.c.config).where(sessions.c.id == sid)))
+            if answer.get("language"):
+                config["language"] = answer["language"]
+                config["speech_rate"] = answer.get("speech_rate", 0.9)
+            con.execute(
+                update(sessions)
+                .where(sessions.c.id == sid)
+                .values(updated=time.time(), config=json.dumps(config))
+            )
         return {**row, "answer": answer, "metrics": metrics}
 
     def reserve(self):

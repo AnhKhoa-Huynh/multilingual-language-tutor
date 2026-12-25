@@ -48,7 +48,11 @@ class TutorModel:
         config = session["config"]
         prompt = (
             f"You are a patient {LANGUAGES[config['language']]} conversation tutor. "
-            f"The learner is at CEFR {config['level']}. Reply in {LANGUAGES[config['language']]}. "
+            f"The learner is at CEFR {config['level']}. Normally reply in "
+            f"{LANGUAGES[config['language']]}. If the learner asks to change language, "
+            "switch immediately and put that language code in the language field. "
+            "If they ask to speak more slowly, set speech_rate to 0.7; otherwise retain "
+            f"their current speech rate {config.get('speech_rate', 0.9)}. "
             f"Write translation, correction explanations and word meanings in "
             f"{LANGUAGES[config['explanation_language']]}. Keep replies to 1-3 short sentences "
             "and ask one natural follow-up question. Respond as the conversation partner: "
@@ -68,13 +72,34 @@ class TutorModel:
         target = LANGUAGES[config["language"]]
         explanation = LANGUAGES[config["explanation_language"]]
         schema["properties"]["reply"]["description"] = (
-            f"Answer the learner as a conversation partner in {target}, then ask a question."
+            f"Answer in {target}, unless a different language was requested. "
+            "Ask a follow-up question."
         )
         schema["properties"]["translation"]["description"] = (
             f"Translate your entire reply into {explanation}. Do not leave this empty."
         )
         schema["properties"]["translation"]["minLength"] = 1
-        schema["required"] = list(dict.fromkeys([*schema.get("required", []), "translation"]))
+        schema["required"] = list(
+            dict.fromkeys(
+                [
+                    *schema.get("required", []),
+                    "translation",
+                    "language",
+                    "speech_rate",
+                ]
+            )
+        )
+        schema["properties"]["language"]["description"] = (
+            "Language code used in your reply. Change it when the learner requests a switch."
+        )
+        schema["$defs"]["Correction"]["properties"]["original"]["description"] = (
+            "Copy the incorrect words EXACTLY from the latest learner message, before correction."
+        )
+        schema["$defs"]["Correction"]["properties"]["corrected"]["description"] = (
+            "The corrected replacement for those quoted words, preserving their meaning."
+        )
+        schema["properties"]["corrections"]["maxItems"] = 2
+        schema["properties"]["vocabulary"]["maxItems"] = 3
         schema["$defs"]["Correction"]["properties"]["explanation"]["description"] = (
             f"Explain this correction only in {explanation}."
         )
@@ -146,13 +171,24 @@ class TutorModel:
 
     async def verify_corrections(self, client, text, corrections, config):
         """Omit feedback unless a separate review finds a clear grammatical error."""
+        identifiers = [f"C{i + 1}" for i in range(len(corrections))]
         schema = {
             "type": "object",
-            "properties": {"approved": {"type": "array", "items": {"type": "integer"}}},
+            "properties": {
+                "approved": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": identifiers,
+                    },
+                }
+            },
             "required": ["approved"],
             "additionalProperties": False,
         }
-        candidates = [c.model_dump() for c in corrections]
+        candidates = [
+            {"id": key, **c.model_dump()} for key, c in zip(identifiers, corrections, strict=True)
+        ]
         try:
             response = await client.post(
                 self.settings.ollama_url + "/api/chat",
@@ -166,7 +202,7 @@ class TutorModel:
                         {
                             "role": "system",
                             "content": (
-                                "Review corrections conservatively. Return zero-based indices "
+                                "Review corrections conservatively. Return the exact candidate IDs "
                                 "of genuine grammar or spelling errors only. Reject synonyms, "
                                 "stronger meanings, politeness changes and stylistic preferences. "
                                 "A valid sentence needs no correction. Preserve the learner's "
@@ -190,8 +226,8 @@ class TutorModel:
             )
             response.raise_for_status()
             approved = json.loads(response.json()["message"]["content"])["approved"]
-            if not isinstance(approved, list) or any(type(i) is not int for i in approved):
+            if not isinstance(approved, list) or any(not isinstance(i, str) for i in approved):
                 return []
-            return [c for i, c in enumerate(corrections) if i in approved]
+            return [c for key, c in zip(identifiers, corrections, strict=True) if key in approved]
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return []

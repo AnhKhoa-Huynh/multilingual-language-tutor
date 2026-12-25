@@ -6,7 +6,7 @@ from tutor.config import LANGUAGES
 
 
 class SessionInput(BaseModel):
-    language: str = "fr"
+    language: str = "en"
     explanation_language: str = "en"
     level: Literal["A1", "A2", "B1", "B2", "C1", "C2"] = "B1"
     topic: str = Field("Everyday conversation", min_length=1, max_length=160)
@@ -45,6 +45,8 @@ class Vocabulary(BaseModel):
 
 
 class TutorReply(BaseModel):
+    language: Literal["en", "fr", "vi", "es", "de", "it", "pt", "ja", "ko", "zh"] = "en"
+    speech_rate: float = Field(default=0.9, ge=0.65, le=1.1)
     reply: str = Field(min_length=1, max_length=1800)
     translation: str = Field(default="", max_length=1800)
     corrections: list[Correction] = Field(default_factory=list, max_length=3)

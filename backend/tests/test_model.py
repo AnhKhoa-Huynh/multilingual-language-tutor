@@ -38,7 +38,7 @@ async def test_filters_invented_and_cosmetic_corrections(monkeypatch):
                     },
                 ],
             },
-            {"approved": [0]},
+            {"approved": ["C1"]},
         ],
     )
     session = {"config": SessionInput().model_dump(), "turns": []}

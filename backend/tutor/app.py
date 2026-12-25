@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from tutor.bridge import Bridge
 from tutor.config import LANGUAGES, Settings
 from tutor.model import ModelError, TutorModel
 from tutor.schemas import Login, Review, SaveVocabulary, SessionInput, TurnInput
@@ -51,7 +52,8 @@ class BodyLimit:
 def create_app(settings=None, model=None, transcriber=None):
     settings = settings or Settings()
     store = Store(settings)
-    model = model or TutorModel(settings)
+    bridge = Bridge(settings.worker_token) if settings.inference_mode == "worker" else None
+    model = model or bridge or TutorModel(settings)
     transcriber = transcriber or Transcriber(settings)
     app = FastAPI(title="Language practice", docs_url=None, redoc_url=None)
     app.state.store = store
@@ -107,6 +109,17 @@ def create_app(settings=None, model=None, transcriber=None):
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
+    if bridge:
+
+        @app.websocket("/worker")
+        async def worker_connection(ws: WebSocket):
+            await bridge.connect(ws)
+
+    async def transcribe(pcm, language):
+        if bridge:
+            return await bridge.transcribe(pcm, language)
+        return await asyncio.to_thread(transcriber.transcribe, pcm, language)
+
     @app.get("/health")
     def health():
         return {"status": "ok"}
@@ -119,6 +132,7 @@ def create_app(settings=None, model=None, transcriber=None):
             "requires_login": bool(settings.owner_password),
             "model_ready": await model.ready() if signed_in else False,
             "model": settings.model,
+            "inference_mode": settings.inference_mode,
             "languages": LANGUAGES,
             "retention_days": settings.retention_days,
         }
@@ -191,8 +205,8 @@ def create_app(settings=None, model=None, transcriber=None):
             )
             if existing:
                 return existing
-            if len(session["turns"]) >= 100:
-                raise HTTPException(409, "This session has 100 turns. Start a new session.")
+            if len(session["turns"]) >= 500:
+                raise HTTPException(409, "This session has 500 turns. Start a new session.")
             if not store.reserve():
                 raise HTTPException(429, "Hourly limit reached. Try again later.")
             started = time.perf_counter()
@@ -253,7 +267,7 @@ def create_app(settings=None, model=None, transcriber=None):
             return
         active_audio = True
         pcm = bytearray()
-        next_partial = 16000 * 2 * 8
+        next_partial = 16000 * 2 * 2
         try:
             await ws.accept()
             if not store.reserve():
@@ -269,22 +283,16 @@ def create_app(settings=None, model=None, transcriber=None):
                         if len(pcm) > 16000 * 2 * 45:
                             raise SpeechError("Maximum recording length is 45 seconds")
                         if len(pcm) >= next_partial:
-                            next_partial += 16000 * 2 * 8
+                            next_partial = len(pcm) + 16000 * 2 * 2
                             with contextlib.suppress(SpeechError):
-                                partial = await asyncio.to_thread(
-                                    transcriber.transcribe,
-                                    bytes(pcm),
-                                    session["config"]["language"],
-                                )
+                                partial = await transcribe(bytes(pcm), "auto")
                                 await ws.send_json({"type": "partial", "text": partial["text"]})
                     elif message.get("text") == "stop":
                         break
                     else:
                         raise SpeechError("Unexpected audio message")
             await ws.send_json({"type": "status", "message": "Transcribing"})
-            result = await asyncio.to_thread(
-                transcriber.transcribe, bytes(pcm), session["config"]["language"]
-            )
+            result = await transcribe(bytes(pcm), "auto")
             await ws.send_json({"type": "transcript", **result})
         except (SpeechError, TimeoutError) as exc:
             with contextlib.suppress(Exception):
