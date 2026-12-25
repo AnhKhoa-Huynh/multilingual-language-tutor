@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import unicodedata
 
@@ -11,6 +12,19 @@ from tutor.schemas import TutorReply
 
 def normalise(text):
     return unicodedata.normalize("NFKC", text).replace("’", "'").strip()
+
+
+def ground_vocabulary(answer):
+    """Use the conversation itself as the example, instead of inventing another sentence."""
+    sentences = re.split(r"(?<=[.!?。！？])\s*", answer.reply)
+    grounded = []
+    for word in answer.vocabulary:
+        term = normalise(word.term).casefold()
+        example = next((s for s in sentences if term in normalise(s).casefold()), None)
+        if example and len(example) <= 350:
+            word.example = example
+            grounded.append(word)
+    answer.vocabulary = grounded[:3]
 
 
 class ModelError(Exception):
@@ -97,6 +111,7 @@ class TutorModel:
                         )
                     raw = response.json()
                     answer = TutorReply.model_validate_json(raw["message"]["content"])
+                    ground_vocabulary(answer)
                     if not answer.translation.strip():
                         raise ValueError("Missing translation")
                     valid = [

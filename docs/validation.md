@@ -4,7 +4,7 @@ Checked locally on 25 December 2026 using an Apple M4 Pro with 24 GB memory, Qwe
 
 ## Automated checks
 
-20 backend tests and two frontend tests pass. The frontend production build and Ruff checks pass. These checks use test doubles where appropriate; they do not establish model accuracy.
+21 backend tests and two frontend tests pass. The frontend production build and Ruff checks pass. These checks use test doubles where appropriate; they do not establish model accuracy.
 
 ## Real inference
 
@@ -27,3 +27,9 @@ The French WebSocket sample using macOS Amélie reached transcription successful
 Whisper small was then tested on the same French file. It correctly transcribed every word, including `demain soir`, in about 1.6 seconds. Small is now the default; base remains available as an optional faster model. This single comparison is not a general accuracy benchmark.
 
 The English sample was repeated with Whisper small and returned the same words as base in about 1.7 seconds, again with American spelling and different punctuation.
+
+## Browser check
+
+The local interface completed a French typed conversation, displayed its English translation, saved a word, revealed its meaning and scheduled a review. Returning to the conversation restored its history. The playback control entered its active state and the current sentence was highlighted. Audio output was not independently listened to, and microphone access was not tested. A generated vocabulary example contained a grammatical error, so example quality remains an open issue.
+
+Vocabulary examples now quote a matching sentence from the reply; unrelated words are omitted. This avoids a separately generated example, but does not guarantee the reply itself is correct.

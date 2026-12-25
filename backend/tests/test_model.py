@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 from tutor.config import Settings
-from tutor.model import ModelError, TutorModel
-from tutor.schemas import SessionInput
+from tutor.model import ModelError, TutorModel, ground_vocabulary
+from tutor.schemas import SessionInput, TutorReply
 
 
 def install_transport(monkeypatch, payloads):
@@ -84,3 +84,16 @@ async def test_uncertain_review_omits_correction(monkeypatch, approved):
     )
     assert not answer.corrections
     assert metrics["rejected_corrections"] == 1
+
+
+def test_vocabulary_examples_come_from_reply():
+    answer = TutorReply(
+        reply="Tu veux visiter le Louvre ?",
+        vocabulary=[
+            {"term": "visiter", "meaning": "to visit", "example": "An invented bad example"},
+            {"term": "musée", "meaning": "museum", "example": "Unrelated example"},
+        ],
+    )
+    ground_vocabulary(answer)
+    assert len(answer.vocabulary) == 1
+    assert answer.vocabulary[0].example == answer.reply
