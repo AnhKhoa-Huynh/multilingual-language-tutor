@@ -8,6 +8,8 @@ The hosted app is password-protected for personal use. Your own installation nee
 
 ## Using it
 
+[Phone and laptop instructions](docs/using-the-app.md)
+
 Start a call and say what you want to practise. You can ask to switch language or speak more slowly. After you pause, the tutor replies aloud and starts listening again. Text appears as speech is transcribed, and the sentence being read is highlighted. Translation and notes sit below each reply; save useful words for later review.
 
 This is turn-based voice conversation, with a processing pause between turns. Use **Speak now** to interrupt playback. Transcripts update in chunks and may change; they are not instantaneous word-by-word captions. A keyboard is available when speaking is inconvenient.

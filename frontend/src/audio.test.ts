@@ -24,3 +24,16 @@ describe("speech playback helpers", () => {
     expect(voices[0].name).toBe("Online");
   });
 });
+
+
+it("keeps Mandarin separate from Cantonese voices", () => {
+  const voices = [
+    { name: "Cantonese", lang: "zh-HK", localService: true },
+    { name: "Mandarin", lang: "zh-CN", localService: false },
+    { name: "Taiwan Mandarin", lang: "cmn-TW", localService: true },
+    { name: "Cantonese", lang: "yue-Hant-HK", localService: true },
+  ] as SpeechSynthesisVoice[];
+  expect(voicesFor(voices, "zh").map((voice) => voice.name)).toEqual([
+    "Taiwan Mandarin", "Mandarin",
+  ]);
+});

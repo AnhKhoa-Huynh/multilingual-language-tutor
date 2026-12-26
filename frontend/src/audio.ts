@@ -147,6 +147,14 @@ export function sentences(text: string): string[] {
 }
 export function voicesFor(voices: SpeechSynthesisVoice[], language: string) {
   return voices
-    .filter((v) => v.lang.toLowerCase().split(/[-_]/)[0] === language)
+    .filter((v) => {
+      const tag = v.lang.toLowerCase().replaceAll("_", "-");
+      if (language === "zh") {
+        // The Chinese option is Mandarin, not Cantonese.
+        return tag.startsWith("cmn") ||
+          (tag.split("-")[0] === "zh" && !/(^|-)(hk|mo|yue)(-|$)/.test(tag));
+      }
+      return tag.split("-")[0] === language;
+    })
     .sort((a, b) => Number(b.localService) - Number(a.localService));
 }
