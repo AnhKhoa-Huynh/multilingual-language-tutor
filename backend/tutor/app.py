@@ -133,6 +133,7 @@ def create_app(settings=None, model=None, transcriber=None):
             "model_ready": await model.ready() if signed_in else False,
             "model": settings.model,
             "inference_mode": settings.inference_mode,
+            "worker_connected": bridge.available() if bridge and signed_in else False,
             "languages": LANGUAGES,
             "retention_days": settings.retention_days,
         }

@@ -32,14 +32,22 @@ class Bridge:
             await ws.close(code=1008)
             return
         if self.socket is not None:
-            await ws.close(code=1013)
-            return
+            if self.available():
+                await ws.close(code=1013)
+                return
+            await self.socket.close(code=1012)
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_exception(ModelError("The worker reconnected. Please retry."))
         await ws.accept()
         self.socket = ws
+        self.model_ready = False
         self.last_seen = time.monotonic()
         try:
             while True:
                 message = await ws.receive_json()
+                if self.socket is not ws:
+                    break
                 self.last_seen = time.monotonic()
                 if not isinstance(message, dict):
                     continue
@@ -57,11 +65,14 @@ class Bridge:
         except (WebSocketDisconnect, ValueError, RuntimeError):
             pass
         finally:
-            self.socket = None
-            self.model_ready = False
-            for future in self.pending.values():
-                if not future.done():
-                    future.set_exception(ModelError("Your Mac disconnected. Reconnect and retry."))
+            if self.socket is ws:
+                self.socket = None
+                self.model_ready = False
+                for future in self.pending.values():
+                    if not future.done():
+                        future.set_exception(
+                            ModelError("Your Mac disconnected. Reconnect and retry.")
+                        )
 
     async def request(self, method, payload, timeout=145):
         if not self.available():

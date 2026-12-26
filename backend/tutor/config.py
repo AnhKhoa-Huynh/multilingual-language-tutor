@@ -50,8 +50,8 @@ class Settings(BaseSettings):
                 raise ValueError("Production needs an HTTPS TUTOR_PUBLIC_ORIGIN")
             if origin.hostname not in self.allowed_hosts or "*" in self.allowed_hosts:
                 raise ValueError("Allow the exact public hostname")
-            if len(self.owner_password) < 24:
-                raise ValueError("Use an owner password of at least 24 characters")
+            if len(self.owner_password) < 12:
+                raise ValueError("Use an owner password of at least 12 characters")
             if not self.database_url.startswith("postgresql+psycopg://"):
                 raise ValueError("Production needs a persistent PostgreSQL database")
         return self

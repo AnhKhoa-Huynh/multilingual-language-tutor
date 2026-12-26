@@ -62,3 +62,38 @@ def test_worker_socket_requires_credential(tmp_path):
                     break
             else:
                 pytest.fail("Worker heartbeat did not update readiness")
+
+
+@pytest.mark.asyncio
+async def test_stale_worker_can_be_replaced_without_old_cleanup_clearing_new_socket():
+    import asyncio
+
+    bridge = Bridge("token")
+    messages = asyncio.Queue()
+
+    class Socket:
+        headers = {"authorization": "Bearer token"}
+        closed = False
+
+        async def accept(self):
+            pass
+
+        async def close(self, code):
+            self.closed = True
+
+        async def receive_json(self):
+            return await messages.get()
+
+    old = Socket()
+    bridge.socket = old
+    bridge.last_seen = time.monotonic() - 80
+    new = Socket()
+    task = asyncio.create_task(bridge.connect(new))
+    await asyncio.sleep(0)
+    assert old.closed
+    assert bridge.socket is new
+    assert not bridge.model_ready
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert bridge.socket is None

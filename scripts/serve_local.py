@@ -87,9 +87,19 @@ def main():
                 ]
             )
             children.append(app)
+            next_check = 0.0
+            failed_checks = 0
             while not stopping:
-                if app.poll() is not None:
-                    raise SystemExit(app.returncode)
+                # An unexpected clean exit also needs a restart by launchd.
+                if any(child.poll() is not None for child in children):
+                    raise SystemExit("A background process stopped; restarting the service.")
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 5
+                    if settings.ollama_url == "http://127.0.0.1:11434":
+                        healthy = reachable(settings.ollama_url + "/api/tags")
+                        failed_checks = 0 if healthy else failed_checks + 1
+                        if failed_checks >= 3:
+                            raise SystemExit("Ollama stopped responding; restarting the service.")
                 time.sleep(0.5)
         finally:
             for process in reversed(children):

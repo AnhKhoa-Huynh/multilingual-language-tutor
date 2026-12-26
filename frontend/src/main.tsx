@@ -35,6 +35,7 @@ type Status = {
   requires_login: boolean;
   model_ready: boolean;
   inference_mode: string;
+  worker_connected?: boolean;
   languages: Record<string, string>;
 };
 type Stage =
@@ -303,7 +304,9 @@ function App() {
       if (!s.model_ready)
         throw new Error(
           s.inference_mode === "worker"
-            ? "The model worker is offline. Open your Mac and start Language Practice."
+            ? s.worker_connected
+              ? "Your Mac is connected, but the language model is not ready. It may be restarting; try again shortly."
+              : "The app cannot reach the model service on your Mac. It may be reconnecting; try again shortly or open Start Language Practice on your Mac."
             : "The conversation model is not ready. Start Ollama and check the setup.",
         );
       if (!current.current) {
