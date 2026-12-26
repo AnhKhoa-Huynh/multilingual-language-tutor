@@ -27,12 +27,16 @@ export async function record(
     }, 20000);
   })]).finally(() => clearTimeout(timer));
   let context: AudioContext | undefined;
+  let source: MediaStreamAudioSourceNode | undefined;
+  let mute: GainNode | undefined;
   let socket: WebSocket | undefined, node: AudioWorkletNode | undefined;
   let done = false,
     finished = false;
   const clean = () => {
     stream.getTracks().forEach((t) => t.stop());
+    source?.disconnect();
     node?.disconnect();
+    mute?.disconnect();
     if (!preparedContext && context && context.state !== "closed")
       void context.close().catch(() => {});
   };
@@ -63,8 +67,8 @@ export async function record(
       };
     });
     node = new AudioWorkletNode(context, "pcm-recorder");
-    const source = context.createMediaStreamSource(stream);
-    const mute = context.createGain();
+    source = context.createMediaStreamSource(stream);
+    mute = context.createGain();
     mute.gain.value = 0;
     source.connect(node);
     node.connect(mute);

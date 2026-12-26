@@ -79,3 +79,29 @@ it("times out unanswered permission requests and stops a late microphone stream"
   await Promise.resolve();
   expect(stop).toHaveBeenCalledOnce();
 });
+
+it("disconnects the audio graph between turns without closing the call context", async () => {
+  const { stop } = setup();
+  const sourceDisconnect = vi.fn(), nodeDisconnect = vi.fn(), gainDisconnect = vi.fn();
+  const close = vi.fn();
+  const context = {
+    state: "running", resume: async () => {}, close,
+    audioWorklet: { addModule: async () => {} },
+    createMediaStreamSource: () => ({ connect: vi.fn(), disconnect: sourceDisconnect }),
+    createGain: () => ({ gain: { value: 0 }, connect: vi.fn(), disconnect: gainDisconnect }),
+  } as unknown as AudioContext;
+  vi.stubGlobal("AudioWorkletNode", class {
+    port = {}; connect = vi.fn(); disconnect = nodeDisconnect;
+  });
+  vi.stubGlobal("WebSocket", class {
+    static OPEN = 1; readyState = 1; close = vi.fn();
+    set onopen(callback: () => void) { queueMicrotask(callback); }
+  });
+  const capture = await record("s", vi.fn(), vi.fn(), vi.fn(), vi.fn(), context);
+  capture.cancel();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(sourceDisconnect).toHaveBeenCalledOnce();
+  expect(nodeDisconnect).toHaveBeenCalledOnce();
+  expect(gainDisconnect).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+});
