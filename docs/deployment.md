@@ -1,34 +1,44 @@
 # Deployment
 
-The working installation currently runs on the owner's Mac at localhost:8010. No public cloud deployment has been created.
+The hosted app runs at https://brooklyn-language-practice.onrender.com on Render's free web-service plan. Neon stores conversations and vocabulary on its free PostgreSQL plan. A background process on the owner's Mac connects outward to Render over an authenticated WebSocket and runs Whisper and Ollama jobs.
 
-## Container setup
+There is no paid model API. This arrangement still depends on the Mac's compute, electricity and internet connection. When the Mac sleeps, history remains available but new speech and replies stop. Free hosting has usage limits and can cold-start; it is not an always-on service guarantee.
 
-Dockerfile and compose.yaml are provided for a local container deployment. Docker is not installed on the development machine, so this route has not yet been executed end to end.
+## Hosted configuration
 
-The app serves its built frontend and API from the same process. PostgreSQL stores sessions and vocabulary. Ollama runs separately on the host, which lets a Mac use its GPU rather than running inference inside a CPU-only container.
+Deploy the repository's Dockerfile as one Render web service, with one instance and one application process. Set `/health` as the health-check path. Configure these secrets and settings in the hosting dashboard:
 
-```sh
-docker compose build
-docker compose run --rm app python scripts/download_models.py
-docker compose up -d
+```text
+TUTOR_ENVIRONMENT=production
+TUTOR_INFERENCE_MODE=worker
+TUTOR_PUBLIC_ORIGIN=https://your-hostname
+TUTOR_ALLOWED_HOSTS=["your-hostname","localhost","127.0.0.1"]
+TUTOR_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST/DATABASE?sslmode=require
+TUTOR_OWNER_PASSWORD=<random password, at least 24 characters>
+TUTOR_WORKER_TOKEN=<separate random token, at least 32 characters>
 ```
 
-Ollama must be reachable from Docker through `host.docker.internal:11434`. A server bound only to host loopback may not be reachable on your Docker platform. Keep the normal native setup if that route is unavailable; do not expose an unauthenticated Ollama server to the public internet. Download `qwen3:8b` into the Ollama installation the container will use.
+Use a dedicated database and keep its connection string private. The application creates its tables on startup. Sessions and vocabulary survive application redeploys; authentication cookies are process-local, so redeploying requires signing in again. `/health` checks liveness; authenticated `/api/status` reports worker readiness.
 
-The Compose database password is a local development value and its database port is not published. Application port 8010 is bound to loopback. Existing native and container instances cannot both use that port.
+## Mac worker
 
-## Public hosting requirements
+Complete the local README setup, then add these values to the ignored `.env` file on the Mac:
 
-Use an HTTPS reverse proxy, persistent PostgreSQL and a private inference endpoint with enough memory for the model. Set these application variables:
+```text
+TUTOR_WORKER_URL=wss://your-hostname/worker
+TUTOR_WORKER_TOKEN=<the same worker token configured on Render>
+```
 
-- `TUTOR_ENVIRONMENT=production`
-- `TUTOR_PUBLIC_ORIGIN=https://your-hostname`
-- `TUTOR_ALLOWED_HOSTS=["your-hostname"]`
-- `TUTOR_OWNER_PASSWORD` to a private password of at least 24 characters
-- `TUTOR_DATABASE_URL` to the PostgreSQL connection string using the `postgresql+psycopg://` scheme
-- `TUTOR_OLLAMA_URL` to the private Ollama endpoint
+Do not copy the server's production settings into the Mac's `.env`. The Mac keeps local inference mode and does not need the cloud database credential. Restrict the file to your user (`chmod 600 .env`). Restart the background service with `python scripts/install_service.py`, or run `python -m tutor.worker` directly while Ollama is available.
 
-Use one application worker. Authentication sessions and inference coordination are process-local. A restart requires signing in again. This is a single-owner app, not a multi-user service.
+The worker reconnects with backoff after network interruptions. Its heartbeat reports model availability. The server accepts one worker and bounds pending jobs; only the authenticated owner can submit conversation requests. Audio passes through Render to the Mac over TLS and is not stored. Transcript text, replies and saved words are stored in Neon. No conversation content is intentionally written to worker logs.
 
-Back up the database and test restoration before relying on it. Keep model files on persistent storage and download them before accepting requests. The liveness endpoint is `/health`; model readiness is shown by the authenticated `/api/status` endpoint. No hosting cost or perpetual free GPU availability is assumed.
+## Operations
+
+Keep credentials outside Git and rotate both worker tokens together if exposed. Back up the PostgreSQL database with `pg_dump` and verify restoration before relying on it for irreplaceable records. Review free-tier usage in each provider's dashboard. Keep Ollama private: the worker requires no public Ollama endpoint or router port forwarding.
+
+`Dockerfile` and `compose.yaml` also support a local container setup. The container's Ollama address is `host.docker.internal:11434`; host-loopback access differs by Docker platform. Native setup is preferable for Mac GPU inference. Docker build/startup is checked in GitHub Actions.
+
+## Verification
+
+On 25 December 2026, a functional check through the public HTTPS endpoint passed authentication, synthetic French audio with partial and final transcripts, a real model reply, a language/speed change, duplicate-request handling and PostgreSQL-backed vocabulary review. Temporary verification records were removed afterwards. The user confirmed the local browser reaches Listening. Full continuous microphone-to-playback acceptance testing across desktop and phone remains outstanding.

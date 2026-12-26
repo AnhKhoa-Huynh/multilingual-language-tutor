@@ -87,6 +87,7 @@ function App() {
   const epoch = useRef(0);
   const current = useRef<Session | undefined>(undefined);
   const capture = useRef<Capture | undefined>(undefined);
+  const inputContext = useRef<AudioContext | undefined>(undefined);
   const pending = useRef<{ sid: string; text: string; id: string } | undefined>(
     undefined,
   );
@@ -124,6 +125,9 @@ function App() {
     clearTimeout(resumeTimer.current);
     capture.current?.cancel();
     capture.current = undefined;
+    if (inputContext.current && inputContext.current.state !== "closed")
+      void inputContext.current.close().catch(() => {});
+    inputContext.current = undefined;
     stopAudio();
     setStage("idle");
     setHeard("");
@@ -135,6 +139,7 @@ function App() {
       epoch.current++;
       clearTimeout(resumeTimer.current);
       capture.current?.cancel();
+      void inputContext.current?.close().catch(() => {});
       window.speechSynthesis?.cancel();
     };
   }, []);
@@ -268,6 +273,7 @@ function App() {
         (text) => {
           if (generation === epoch.current) setHeard(text);
         },
+        inputContext.current,
       );
       if (!active.current || generation !== epoch.current) c.cancel();
       else capture.current = c;
@@ -288,6 +294,10 @@ function App() {
     active.current = true;
     setInCall(true);
     try {
+      const audio = new AudioContext({ sampleRate: 16000 });
+      inputContext.current = audio;
+      // Resume directly from the call button, while browser user activation is available.
+      await audio.resume();
       const s = await api<Status>("/status");
       setStatus(s);
       if (!s.model_ready)

@@ -5,8 +5,11 @@ export async function record(
   onStatus: (status: string) => void,
   onError: (message: string) => void,
   onPartial: (text: string) => void,
+  preparedContext?: AudioContext,
 ): Promise<Capture> {
-  const stream = await navigator.mediaDevices.getUserMedia({
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const request = navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
       echoCancellation: true,
@@ -14,6 +17,15 @@ export async function record(
       autoGainControl: true,
     },
   });
+  request.then((media) => {
+    if (expired) media.getTracks().forEach((track) => track.stop());
+  }, () => {});
+  const stream = await Promise.race([request, new Promise<MediaStream>((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      reject(new Error("Microphone access is waiting for permission. Allow it in your browser, then start again."));
+    }, 20000);
+  })]).finally(() => clearTimeout(timer));
   let context: AudioContext | undefined;
   let socket: WebSocket | undefined, node: AudioWorkletNode | undefined;
   let done = false,
@@ -21,11 +33,11 @@ export async function record(
   const clean = () => {
     stream.getTracks().forEach((t) => t.stop());
     node?.disconnect();
-    if (context && context.state !== "closed")
+    if (!preparedContext && context && context.state !== "closed")
       void context.close().catch(() => {});
   };
   try {
-    context = new AudioContext({ sampleRate: 16000 });
+    context = preparedContext || new AudioContext({ sampleRate: 16000 });
     await context.resume();
     await context.audioWorklet.addModule("/pcm-worklet.js");
     socket = new WebSocket(

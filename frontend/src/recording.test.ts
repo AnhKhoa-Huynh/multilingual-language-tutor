@@ -61,3 +61,21 @@ it("closes a stalled connection and releases the microphone", async () => {
   expect(close).toHaveBeenCalledOnce();
   expect(closeSocket).toHaveBeenCalledOnce();
 });
+
+it("times out unanswered permission requests and stops a late microphone stream", async () => {
+  vi.useFakeTimers();
+  const stop = vi.fn();
+  let grant!: (stream: MediaStream) => void;
+  vi.stubGlobal("navigator", {
+    mediaDevices: {
+      getUserMedia: () => new Promise<MediaStream>((resolve) => { grant = resolve; }),
+    },
+  });
+  const pending = record("s", vi.fn(), vi.fn(), vi.fn(), vi.fn());
+  const assertion = expect(pending).rejects.toThrow("waiting for permission");
+  await vi.advanceTimersByTimeAsync(20000);
+  await assertion;
+  grant({ getTracks: () => [{ stop }] } as unknown as MediaStream);
+  await Promise.resolve();
+  expect(stop).toHaveBeenCalledOnce();
+});

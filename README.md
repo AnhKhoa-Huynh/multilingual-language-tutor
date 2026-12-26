@@ -1,10 +1,22 @@
 # Multilingual language tutor
 
-A personal language practice app with spoken conversations, editable transcripts, corrections and vocabulary review. The conversation and transcription models run locally, without a metered API.
+A personal language practice app with voice calls, live transcripts, translations and vocabulary review. Speech recognition and conversation models run on my Mac, without a metered model API.
+
+[Open the app](https://brooklyn-language-practice.onrender.com) · [Deployment notes](docs/deployment.md)
+
+The hosted app is password-protected for personal use. Your own installation needs its own credentials. My Mac must be awake for the hosted app to transcribe speech and generate replies.
+
+## Using it
+
+Start a call and say what you want to practise. You can ask to switch language or speak more slowly. After you pause, the tutor replies aloud and starts listening again. Text appears as speech is transcribed, and the sentence being read is highlighted. Translation and notes sit below each reply; save useful words for later review.
+
+This is turn-based voice conversation, with a processing pause between turns. Use **Speak now** to interrupt playback. Transcripts update in chunks and may change; they are not instantaneous word-by-word captions. A keyboard is available when speaking is inconvenient.
+
+Playback uses your device's voices, preferring installed voices. Install a matching system voice if a language has no playback voice. Some browsers offer online voices, which may send reply text to their speech provider. Microphone access requires localhost or HTTPS.
 
 ## Run locally
 
-Requires Python 3.11+, Node.js 22+ and [Ollama](https://ollama.com). Allow roughly 6 GB for model downloads and additional memory for inference; the current setup is being tested on a Mac with 24 GB RAM.
+Requires Python 3.11+, Node.js 22+ and [Ollama](https://ollama.com). Allow roughly 6 GB for models plus memory for inference. Development uses an Apple M4 Pro with 24 GB RAM.
 
 ```sh
 python3 -m venv .venv
@@ -16,22 +28,26 @@ cd frontend
 npm ci
 npm run build
 cd ..
-uvicorn tutor.app:create_app --factory --host 127.0.0.1 --port 8010
+python scripts/serve_local.py
 ```
 
-Keep Ollama running, then open http://localhost:8010. Choose a language, level and topic. Speak or type, check the transcript, then send it. Replies include optional translations and suggested corrections. Save words you want to practise and review them later.
+Open http://localhost:8010. On macOS, you can also use `Start Language Practice.command` after setup. To run the app at sign-in:
 
-Speech playback uses voices installed on your device. The voice selector labels on-device and online voices. Install a matching system voice if your chosen language has no playback voice. Browser microphone access requires localhost or HTTPS.
+```sh
+python scripts/install_service.py
+# Remove the background service, keeping your data:
+python scripts/install_service.py --remove
+```
 
 ## How it works
 
-- React and TypeScript handle recording, transcripts, playback and review.
-- An AudioWorklet sends 16 kHz PCM audio over a WebSocket. Faster-whisper transcribes it with Silero voice activity detection; recordings are discarded after transcription.
-- Qwen3 through Ollama generates a structured reply using the last six turns and up to eight words you explicitly saved. Responses are validated before storage.
-- SQLAlchemy stores sessions and review schedules. Local use defaults to SQLite. PostgreSQL is supported for server deployments.
-- Vocabulary uses an SM-2-inspired review schedule. Inactive conversations expire after 30 days; saved vocabulary remains until removed.
+- React and TypeScript handle the call, transcripts, playback and review.
+- An AudioWorklet sends 16 kHz PCM over WebSockets. Faster-whisper with Silero VAD transcribes speech; audio is discarded after processing.
+- Qwen3 through Ollama returns a validated structured reply, using the last six turns and up to eight saved words. A separate model pass reviews suggested corrections. Vocabulary examples quote the reply itself.
+- SQLite stores local sessions. The hosted app uses PostgreSQL on Neon, with an authenticated outbound WebSocket to the Mac for inference. No inbound port is opened on the Mac.
+- Saved words use an SM-2-inspired review schedule. Inactive conversations expire after 30 days. Saved vocabulary is retained separately.
 
-The app is for personal practice. Corrections can be wrong, and text transcripts cannot establish pronunciation quality. It does not claim to measure fluency or replace a teacher.
+This is a single-owner app, not a shared public tutoring service. Local and hosted histories are separate. Corrections can be wrong, and transcripts cannot establish pronunciation quality. Performance varies by language, microphone and device.
 
 ## Checks
 
@@ -39,25 +55,16 @@ The app is for personal practice. Corrections can be wrong, and text transcripts
 pytest -q
 ruff check backend scripts
 cd frontend
+npm test
 npm run build
 ```
 
-Tests cover request validation, authentication, origin restrictions, idempotent turns, audio messages, review conflicts, retention and concurrent request limits. Test doubles are confined to tests; the application uses real models.
+GitHub Actions checks the backend against PostgreSQL, the frontend, and container build/startup. Tests cover authentication, request limits, worker connections, language changes, idempotent turns, audio cleanup, retention and review conflicts. Test doubles are used only in tests.
 
-See [deployment notes](docs/deployment.md) for the container setup and server requirements.
+The deployed route has also been checked with synthetic French speech and real local models: partial/final transcription, a French reply, slower playback settings, stored conversation and vocabulary review. This is a functional check, not a language-quality benchmark.
 
-## Deployment status
-
-Local setup is implemented and under end-to-end verification. Public hosting is not deployed yet. Running these models on a server requires suitable compute; free static hosting cannot provide the inference backend. Do not expose the local, unauthenticated configuration to the internet.
-
-Production configuration requires HTTPS, an exact allowed hostname, a long owner password and persistent PostgreSQL. It is a single-owner application and must run with one application worker; authentication and inference coordination are process-local.
-
-On macOS, after completing setup, double-click `Start Language Practice.command`. Keep its terminal window open while practising. It starts local services when needed and stops only the processes it started when you press Control-C.
-
-To check the real speech route with your own short audio file:
+To check local recognition with a short audio file:
 
 ```sh
 python scripts/check_speech.py path/to/speech.wav --language en
 ```
-
-This uses a temporary database and the downloaded Whisper model. It does not save the recording to the app's database.
