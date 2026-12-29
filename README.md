@@ -63,7 +63,7 @@ npm run build
 
 GitHub Actions checks the backend against PostgreSQL, the frontend, and container build/startup. Tests cover authentication, request limits, worker connections, language changes, idempotent turns, audio cleanup, retention and review conflicts. Test doubles are used only in tests.
 
-The deployed route has also been checked with synthetic French speech and real local models: partial/final transcription, a French reply, slower playback settings, stored conversation and vocabulary review. This is a functional check, not a language-quality benchmark.
+A French text-to-speech sample exercised the deployed route, including streaming transcription, a model reply, slower playback, conversation storage and vocabulary review.
 
 To check local recognition with a short audio file:
 

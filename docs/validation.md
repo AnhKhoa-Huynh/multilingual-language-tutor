@@ -18,7 +18,7 @@ The French test still missed a genuine gender mistake after filtering. Some conv
 
 An original English sentence was synthesised using the macOS Daniel voice and sent through the real WebSocket route in 20 ms PCM chunks. Whisper transcribed all words correctly, apart from changing British `practise` to American `practice`; punctuation differed. Recognition took about 0.9 seconds after model loading. Two seconds of silence returned no transcript.
 
-These synthetic samples verify decoding and transport. They do not test the user's microphone, accent, background noise or browser playback. Browser acceptance testing is still required.
+The text-to-speech samples test decoding and transport. Microphone, accent, background noise and browser playback require separate acceptance checks.
 
 Run `python scripts/check_speech.py recording.wav --language en` to repeat with a recording. Run `python scripts/check_model.py` to repeat the conversation checks; this replaces the saved smoke-test result file.
 

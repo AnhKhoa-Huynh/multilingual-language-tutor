@@ -17,7 +17,7 @@ The configured languages are English, French, Spanish, Mandarin Chinese, Japanes
 
 The same hosted link works on a laptop and shares the hosted history with your phone. On the Mac running the models, http://localhost:8010 is also available without the cloud login. Local and hosted histories are separate. Do not enter localhost on your phone: that would refer to the phone itself.
 
-If the worker is offline, open the Mac and double-click `Start Language Practice.command` in the project folder. Allow it to finish starting, then retry the call. You do not need to keep Codex or this chat open.
+If the worker is offline, open the Mac and double-click `Start Language Practice.command` in the project folder. Allow it to finish starting, then retry the call. The background service runs independently.
 
 ## Practical limits
 

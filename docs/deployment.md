@@ -41,4 +41,4 @@ Keep credentials outside Git and rotate both worker tokens together if exposed. 
 
 ## Verification
 
-On 25 December 2026, a functional check through the public HTTPS endpoint passed authentication, synthetic French audio with partial and final transcripts, a real model reply, a language/speed change, duplicate-request handling and PostgreSQL-backed vocabulary review. Temporary verification records were removed afterwards. The user confirmed the local browser reaches Listening. Full continuous microphone-to-playback acceptance testing across desktop and phone remains outstanding.
+On 25 December 2026, a functional check through the public HTTPS endpoint passed authentication, a French text-to-speech sample with partial and final transcripts, a real model reply, a language/speed change, duplicate-request handling and PostgreSQL-backed vocabulary review. Temporary verification records were removed afterwards. The local browser reached Listening. Full continuous microphone-to-playback acceptance testing across desktop and phone remains outstanding.
